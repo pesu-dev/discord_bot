@@ -356,13 +356,20 @@ async def test_apply_honeypot_action_kick_and_ban(mock_bot: MagicMock, member_fa
     source = MagicMock(spec=discord.Message)
     source.channel = mock_bot.config.honeypot_channel
     source.channel.id = 1525332571674902738
+    source.content = "free nitro click here"
+    source.attachments = []
 
     with patch("src.cogs.events.helpers.ug.send_dm_safely", AsyncMock(return_value=True)) as dm:
         assert await listeners._apply_honeypot_action(member, source) == "Timed out & Kicked"
         member.timeout.assert_awaited()
         member.kick.assert_awaited()
         member.ban.assert_not_called()
-        dm.assert_awaited()
+        assert dm.await_count == 2
+        echo_embed = dm.await_args_list[0].kwargs["embed"]
+        removal_embed = dm.await_args_list[1].kwargs["embed"]
+        assert echo_embed.title == "Your message that triggered the trap:"
+        assert echo_embed.description == "free nitro click here"
+        assert removal_embed.title == "You have been removed"
 
         listeners.HONEYPOT_ACTION = "ban"
         member.timeout.reset_mock()
@@ -371,3 +378,38 @@ async def test_apply_honeypot_action_kick_and_ban(mock_bot: MagicMock, member_fa
         member.ban.assert_awaited()
         member.kick.assert_not_called()
         member.timeout.assert_not_called()
+
+
+async def test_apply_honeypot_action_echoes_attachments_and_long_content(
+    mock_bot: MagicMock, member_factory: MemberFactory
+) -> None:
+    listeners = _make_listeners(mock_bot)
+    member = member_factory(user_id=1002)
+    member.guild = MagicMock()
+    member.guild.name = "PESU"
+
+    att = MagicMock()
+    att.filename = "screenshot.png"
+    source = MagicMock(spec=discord.Message)
+    source.channel = mock_bot.config.honeypot_channel
+    source.channel.id = 1525332571674902738
+    source.content = ""
+    source.attachments = [att]
+
+    with patch("src.cogs.events.helpers.ug.send_dm_safely", AsyncMock(return_value=False)) as dm:
+        assert await listeners._apply_honeypot_action(member, source) == "Timed out & Kicked"
+        assert dm.await_count == 2
+        echo_embed = dm.await_args_list[0].kwargs["embed"]
+        assert echo_embed.description == "*No text content*"
+        assert echo_embed.fields[0].name == "Attachments"
+        assert echo_embed.fields[0].value == "screenshot.png"
+        member.timeout.assert_awaited()
+        member.kick.assert_awaited()
+
+    source.content = "x" * 4500
+    source.attachments = []
+    with patch("src.cogs.events.helpers.ug.send_dm_safely", AsyncMock(return_value=True)) as dm:
+        await listeners._apply_honeypot_action(member, source)
+        echo_embed = dm.await_args_list[0].kwargs["embed"]
+        assert len(echo_embed.description) == 4000
+        assert echo_embed.description.endswith("...")

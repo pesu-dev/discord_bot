@@ -92,6 +92,25 @@ class EventHelpers:
 
     async def _apply_honeypot_action(self, member: discord.Member, source_message: discord.Message) -> str:
         reason = f"Honeypot trap in #{source_message.channel} ({source_message.channel.id})"
+
+        content_text = source_message.content or "*No text content*"
+        if len(content_text) > 4000:
+            content_text = content_text[:3997] + "..."
+
+        trap_echo_embed = build_embed(
+            title="Your message that triggered the trap:",
+            description=content_text,
+            color=discord.Color.dark_grey(),
+        )
+        if source_message.attachments:
+            attachment_names = [att.filename for att in source_message.attachments]
+            trap_echo_embed.add_field(
+                name="Attachments",
+                value="\n".join(attachment_names[:5]),
+                inline=False,
+            )
+        await ug.send_dm_safely(member, embed=trap_echo_embed)
+
         dm_embed = build_embed(
             title="You have been removed",
             color=discord.Color.red(),
